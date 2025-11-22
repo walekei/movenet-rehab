@@ -1,0 +1,853 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <title>MoveNet – Rehab HUD</title>
+
+  <!-- Librerías -->
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@3.11.0"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/pose-detection"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose"></script>
+
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    body {
+      min-height: 100vh;
+      background: radial-gradient(circle at 10% 20%, #0f172a 0, #020617 45%, #000 100%);
+      color: #e5e7eb;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .app {
+      display: grid;
+      grid-template-columns: minmax(0, 640px) minmax(260px, 320px);
+      gap: 24px;
+      align-items: start;
+      max-width: 1000px;
+      width: 100%;
+    }
+    @media (max-width: 900px) {
+      .app {
+        grid-template-columns: 1fr;
+        justify-items: center;
+      }
+    }
+
+    .title {
+      grid-column: 1 / -1;
+      text-align: center;
+      margin-bottom: 8px;
+    }
+    .title h1 {
+      font-size: 26px;
+      letter-spacing: .08em;
+      text-transform: uppercase;
+      color: #a5b4fc;
+      text-shadow: 0 0 12px rgba(129, 140, 248, .6);
+    }
+    .title p {
+      font-size: 13px;
+      color: #9ca3af;
+      margin-top: 4px;
+    }
+
+    /* Columna izquierda = cámara + mensaje */
+    .left-column {
+      grid-column: 1 / 2;
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+    }
+
+    #container {
+      position: relative;
+      border-radius: 18px;
+      overflow: hidden;
+      box-shadow:
+        0 0 0 1px rgba(148, 163, 184, 0.25),
+        0 20px 60px rgba(15, 23, 42, 0.9);
+    }
+    video, canvas {
+      display: block;
+    }
+    #canvas {
+      position: absolute;
+      left: 0;
+      top: 0;
+    }
+
+    /* MENSAJE GRANDE BAJO LA CÁMARA */
+    .big-feedback {
+      margin-top: 12px;
+      padding: 18px 24px;
+      border-radius: 14px;
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid rgba(148, 163, 184, 0.7);
+      box-shadow: 0 10px 30px rgba(15, 23, 42, 0.8);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      backdrop-filter: blur(18px);
+    }
+    #feedback-text {
+      font-size: 20px;
+      font-weight: 600;
+    }
+    .feedback-tag {
+      font-size: 13px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      border: 1px solid;
+      text-transform: uppercase;
+      letter-spacing: .1em;
+      white-space: nowrap;
+    }
+    .feedback-tag.ok {
+      color: #22c55e;
+      border-color: rgba(34, 197, 94, 0.7);
+    }
+    .feedback-tag.warn {
+      color: #f97316;
+      border-color: rgba(249, 115, 22, 0.7);
+    }
+    .feedback-tag.danger {
+      color: #f97373;
+      border-color: rgba(248, 113, 113, 0.8);
+    }
+
+    .panel {
+      grid-column: 2 / 3;
+      background: radial-gradient(circle at top, rgba(56, 189, 248, 0.15), transparent 60%),
+                  radial-gradient(circle at bottom, rgba(139, 92, 246, 0.18), transparent 60%);
+      border-radius: 18px;
+      padding: 16px 18px;
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      backdrop-filter: blur(20px);
+      box-shadow:
+        0 0 0 1px rgba(15, 23, 42, 0.7),
+        0 18px 45px rgba(15, 23, 42, 0.85);
+    }
+
+    .panel h2 {
+      font-size: 16px;
+      text-transform: uppercase;
+      letter-spacing: .16em;
+      color: #a5b4fc;
+      margin-bottom: 10px;
+    }
+
+    .exercise-name {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      margin-bottom: 10px;
+    }
+    .exercise-name label {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: .1em;
+      color: #9ca3af;
+    }
+    .exercise-name input {
+      background: rgba(15, 23, 42, 0.95);
+      border-radius: 999px;
+      border: 1px solid rgba(148, 163, 184, 0.7);
+      padding: 6px 10px;
+      font-size: 13px;
+      color: #e5e7eb;
+    }
+
+    .controls {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 14px;
+      flex-wrap: wrap;
+    }
+
+    button {
+      border: none;
+      border-radius: 999px;
+      padding: 8px 14px;
+      font-size: 13px;
+      letter-spacing: .05em;
+      text-transform: uppercase;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: all .15s ease;
+    }
+    .btn-primary {
+      background: linear-gradient(135deg, #22d3ee, #4f46e5);
+      color: white;
+      box-shadow: 0 8px 20px rgba(56, 189, 248, 0.4);
+    }
+    .btn-primary:hover {
+      filter: brightness(1.05);
+      transform: translateY(-1px);
+      box-shadow: 0 10px 28px rgba(56, 189, 248, 0.55);
+    }
+    .btn-secondary {
+      background: rgba(15, 23, 42, 0.9);
+      color: #e5e7eb;
+      border: 1px solid rgba(148, 163, 184, 0.6);
+    }
+    .btn-secondary:hover {
+      background: rgba(15, 23, 42, 1);
+      transform: translateY(-1px);
+    }
+    .btn-ghost {
+      background: transparent;
+      color: #9ca3af;
+      border: 1px dashed rgba(148, 163, 184, 0.5);
+    }
+    .btn-ghost:hover {
+      color: #e5e7eb;
+      border-style: solid;
+    }
+
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.8);
+      border: 1px solid rgba(148, 163, 184, 0.7);
+      color: #e5e7eb;
+      margin-bottom: 10px;
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 999px;
+      background: #22c55e;
+      box-shadow: 0 0 10px #22c55e;
+    }
+    .dot.paused {
+      background: #f97316;
+      box-shadow: 0 0 10px #f97316;
+    }
+
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .stat-card {
+      background: rgba(15, 23, 42, 0.9);
+      border-radius: 12px;
+      padding: 8px 10px;
+      border: 1px solid rgba(148, 163, 184, 0.6);
+    }
+    .stat-label {
+      font-size: 11px;
+      color: #9ca3af;
+      text-transform: uppercase;
+      letter-spacing: .09em;
+      margin-bottom: 2px;
+    }
+    .stat-value {
+      font-size: 18px;
+      font-weight: 600;
+    }
+    .stat-sub {
+      font-size: 11px;
+      color: #6b7280;
+      margin-top: 2px;
+    }
+
+    .session-log {
+      margin-top: 8px;
+      padding-top: 6px;
+      border-top: 1px dashed rgba(148, 163, 184, 0.5);
+    }
+    .log-title-main {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: .12em;
+      color: #9ca3af;
+      margin-bottom: 4px;
+    }
+    .log-body {
+      max-height: 140px;
+      overflow-y: auto;
+      font-size: 11px;
+    }
+    .log-row {
+      padding: 6px 0;
+      border-bottom: 1px dashed rgba(55, 65, 81, 0.8);
+    }
+    .log-row:last-child {
+      border-bottom: none;
+    }
+    .log-row-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 2px;
+    }
+    .log-row-title {
+      font-size: 12px;
+      font-weight: 500;
+    }
+    .log-row-time {
+      color: #6b7280;
+    }
+    .log-row-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      color: #9ca3af;
+    }
+
+    .hint {
+      font-size: 11px;
+      color: #6b7280;
+      margin-top: 6px;
+    }
+  </style>
+</head>
+
+<body>
+  <div class="app">
+    <div class="title">
+      <h1>4D Rehab Vision HUD</h1>
+      <p>Seguimiento de sentadillas en tiempo real con MoveNet</p>
+    </div>
+
+    <!-- COLUMNA IZQUIERDA: CÁMARA + MENSAJE -->
+    <div class="left-column">
+      <div id="container">
+        <video id="video" autoplay playsinline></video>
+        <canvas id="canvas"></canvas>
+      </div>
+
+      <div id="big-feedback" class="big-feedback">
+        <span id="feedback-text">Ponte de lado y realiza una sentadilla controlada.</span>
+        <span id="feedback-tag" class="feedback-tag warn">Idle</span>
+      </div>
+    </div>
+
+    <!-- PANEL LATERAL -->
+    <div class="panel">
+      <h2>Session Control</h2>
+
+      <div class="exercise-name">
+        <label for="exercise-name">Ejercicio actual</label>
+        <input id="exercise-name" type="text" value="Sentadilla" />
+      </div>
+
+      <div class="chip">
+        <span id="status-dot" class="dot paused"></span>
+        <span id="status-text">En pausa</span>
+      </div>
+
+      <div class="controls">
+        <button id="btn-start" class="btn-primary">
+          ▶ Start
+        </button>
+        <button id="btn-pause" class="btn-secondary">
+          ⏸ Pause
+        </button>
+        <button id="btn-next" class="btn-secondary">
+          ➜ Save & Next
+        </button>
+        <button id="btn-reset" class="btn-ghost">
+          ⟲ Reset all
+        </button>
+        <button id="btn-send-session" class="btn-primary">
+          📤 Enviar informe
+        </button>
+      </div>
+
+      <div class="stats-grid">
+        <div class="stat-card">
+          <div class="stat-label">Reps totales</div>
+          <div id="stat-reps" class="stat-value">0</div>
+          <div class="stat-sub">Serie actual</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Ángulo rodilla</div>
+          <div id="stat-angle" class="stat-value">–°</div>
+          <div class="stat-sub">Pierna izquierda</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Correctas</div>
+          <div id="stat-correct" class="stat-value" style="color:#4ade80;">0</div>
+          <div class="stat-sub">Rango seguro</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Superficiales / profundas</div>
+          <div class="stat-value">
+            <span id="stat-shallow" style="color:#fbbf24;">0</span>
+            <span style="color:#6b7280;"> / </span>
+            <span id="stat-deep" style="color:#fb7185;">0</span>
+          </div>
+          <div class="stat-sub">Fuera del rango ideal</div>
+        </div>
+      </div>
+
+      <div class="session-log">
+        <div class="log-title-main">Session log</div>
+        <div id="log-body" class="log-body"></div>
+      </div>
+
+      <p class="hint">
+        “Save & Next” guarda los datos del ejercicio actual en el log y los envía a Make.
+        “Enviar informe” manda toda la sesión para que la IA genere un reporte.
+      </p>
+    </div>
+  </div>
+
+<script>
+/* ==== CONFIGURACIÓN MAKE ==== */
+const MAKE_WEBHOOK_URL = "TU_WEBHOOK_AQUI"; // reemplaza por tu URL real
+
+/* ==== VARIABLES GLOBALES ==== */
+let detector;
+let video = document.getElementById("video");
+let canvas = document.getElementById("canvas");
+let ctx = canvas.getContext("2d");
+
+const MIN_SCORE = 0.3;
+
+// Parámetros biomecánicos
+const DANGER_THRESHOLD = 55;
+const CORRECT_MAX      = 110;
+const UP_THRESHOLD     = 165;
+const DOWN_THRESHOLD   = 80;
+
+// Estado de serie
+let reps = 0;
+let goingDown = false;
+let correctReps  = 0;
+let tooShallow   = 0;
+let tooDeep      = 0;
+let currentRepMinAngle = 999;
+let sessionActive = false;
+
+// Log de ejercicios de la sesión
+let sessionExercises = [];
+
+/* ==== ELEMENTOS UI ==== */
+const statReps    = document.getElementById("stat-reps");
+const statAngle   = document.getElementById("stat-angle");
+const statCorrect = document.getElementById("stat-correct");
+const statShallow = document.getElementById("stat-shallow");
+const statDeep    = document.getElementById("stat-deep");
+const feedbackEl  = document.getElementById("feedback-text");
+const tagEl       = document.getElementById("feedback-tag");
+const statusDot   = document.getElementById("status-dot");
+const statusText  = document.getElementById("status-text");
+const btnStart    = document.getElementById("btn-start");
+const btnPause    = document.getElementById("btn-pause");
+const btnNext     = document.getElementById("btn-next");
+const btnReset    = document.getElementById("btn-reset");
+const btnSendSession = document.getElementById("btn-send-session");
+const exerciseNameInput = document.getElementById("exercise-name");
+const logBody = document.getElementById("log-body");
+
+/* ==== CONTROLES ==== */
+btnStart.addEventListener("click", () => {
+  sessionActive = true;
+  statusDot.classList.remove("paused");
+  statusText.textContent = "Grabando serie";
+  feedbackEl.textContent = "Serie activa. Realiza sentadillas controladas.";
+  tagEl.textContent = "Live";
+  tagEl.className = "feedback-tag ok";
+});
+
+btnPause.addEventListener("click", () => {
+  sessionActive = false;
+  statusDot.classList.add("paused");
+  statusText.textContent = "En pausa";
+  tagEl.textContent = "Paused";
+  tagEl.className = "feedback-tag warn";
+});
+
+btnNext.addEventListener("click", () => {
+  saveCurrentExerciseToLog();
+  sendCurrentSeriesToMake();
+  resetCurrentSeries();
+
+  feedbackEl.textContent = "Ejercicio guardado y enviado. Ajusta el nombre y presiona Start para el siguiente.";
+  tagEl.textContent = "Enviado";
+  tagEl.className = "feedback-tag ok";
+});
+
+btnReset.addEventListener("click", () => {
+  resetCurrentSeries();
+  sessionExercises = [];
+  renderLog();
+
+  feedbackEl.textContent = "Todo reseteado. Ingresa ejercicio y presiona Start para comenzar.";
+  tagEl.textContent = "Reset";
+  tagEl.className = "feedback-tag warn";
+});
+
+btnSendSession.addEventListener("click", () => {
+  sendFullSessionToMake();
+});
+
+/* ==== FUNCIONES DE ESTADO ==== */
+function resetCurrentSeries() {
+  reps = 0;
+  correctReps = 0;
+  tooShallow = 0;
+  tooDeep = 0;
+  currentRepMinAngle = 999;
+
+  statReps.textContent = "0";
+  statCorrect.textContent = "0";
+  statShallow.textContent = "0";
+  statDeep.textContent = "0";
+  statAngle.textContent = "–°";
+}
+
+function saveCurrentExerciseToLog() {
+  if (reps === 0 && correctReps === 0 && tooShallow === 0 && tooDeep === 0) {
+    return;
+  }
+
+  const name = exerciseNameInput.value.trim() || "Ejercicio";
+  const entry = {
+    name,
+    reps,
+    correctReps,
+    tooShallow,
+    tooDeep,
+    time: new Date().toLocaleTimeString()
+  };
+
+  sessionExercises.push(entry);
+  renderLog();
+}
+
+/* ==== ENVÍO A MAKE: SERIE ACTUAL ==== */
+function sendCurrentSeriesToMake() {
+  if (!MAKE_WEBHOOK_URL || MAKE_WEBHOOK_URL.includes("TU_WEBHOOK_AQUI")) {
+    console.warn("Webhook de Make no configurado");
+    return;
+  }
+
+  if (reps === 0 && correctReps === 0 && tooShallow === 0 && tooDeep === 0) {
+    console.log("Nada que enviar a Make (serie vacía)");
+    return;
+  }
+
+  const name = exerciseNameInput.value.trim() || "Ejercicio";
+
+  const payload = {
+    type: "series",
+    exercise: name,
+    reps,
+    correct: correctReps,
+    shallow: tooShallow,
+    deep: tooDeep,
+    timestamp: new Date().toISOString()
+  };
+
+  fetch(MAKE_WEBHOOK_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  })
+    .then(res => console.log("Serie enviada a Make ✓", res.status))
+    .catch(err => console.error("Error enviando a Make:", err));
+}
+
+/* ==== ENVÍO A MAKE: SESIÓN COMPLETA ==== */
+function sendFullSessionToMake() {
+  if (!MAKE_WEBHOOK_URL || MAKE_WEBHOOK_URL.includes("TU_WEBHOOK_AQUI")) {
+    console.warn("Webhook de Make no configurado");
+    return;
+  }
+
+  if (sessionExercises.length === 0) {
+    console.log("No hay ejercicios en la sesión para enviar.");
+    feedbackEl.textContent = "No hay datos de sesión para enviar.";
+    tagEl.textContent = "Sin datos";
+    tagEl.className = "feedback-tag warn";
+    return;
+  }
+
+  const payload = {
+    type: "session",
+    patientId: "paciente_demo_001", // luego lo hacemos dinámico
+    sessionDate: new Date().toISOString(),
+    exercises: sessionExercises
+  };
+
+  console.log("Enviando sesión completa a Make:", payload);
+
+  fetch(MAKE_WEBHOOK_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  })
+    .then(res => {
+      console.log("Sesión completa enviada a Make ✓", res.status);
+      feedbackEl.textContent = "Informe de sesión enviado a Make para análisis de IA.";
+      tagEl.textContent = "Informe enviado";
+      tagEl.className = "feedback-tag ok";
+    })
+    .catch(err => {
+      console.error("Error enviando sesión a Make:", err);
+      feedbackEl.textContent = "Error al enviar la sesión a Make.";
+      tagEl.textContent = "Error";
+      tagEl.className = "feedback-tag danger";
+    });
+}
+
+/* ==== LOG EN PANTALLA ==== */
+function renderLog() {
+  logBody.innerHTML = "";
+  sessionExercises.forEach((e, idx) => {
+    const row = document.createElement("div");
+    row.className = "log-row";
+    row.innerHTML = `
+      <div class="log-row-header">
+        <div class="log-row-title">${idx + 1}. ${e.name}</div>
+        <div class="log-row-time">${e.time}</div>
+      </div>
+      <div class="log-row-meta">
+        <span>${e.reps} reps totales</span>
+        <span>${e.correctReps} correctas</span>
+        <span>${e.tooShallow} superficiales</span>
+        <span>${e.tooDeep} profundas</span>
+      </div>
+    `;
+    logBody.appendChild(row);
+  });
+}
+
+/* ==== INICIALIZAR ==== */
+async function init() {
+  const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+  video.srcObject = stream;
+
+  await new Promise(resolve => {
+    video.onloadedmetadata = () => {
+      const w = video.videoWidth;
+      const h = video.videoHeight;
+      video.width  = w;
+      video.height = h;
+      canvas.width = w;
+      canvas.height = h;
+      resolve();
+    };
+  });
+
+  detector = await poseDetection.createDetector(
+    poseDetection.SupportedModels.MoveNet,
+    { modelType: poseDetection.movenet.modelType.SINGLEPOSE_THUNDER }
+  );
+
+  requestAnimationFrame(detect);
+}
+
+/* ==== HELPERS ==== */
+function getJoint(name, keypoints) {
+  return keypoints.find(kp => kp.name === name);
+}
+
+function angle(a, b, c) {
+  const ab = { x: a.x - b.x, y: a.y - b.y };
+  const cb = { x: c.x - b.x, y: c.y - b.y };
+
+  const dot = ab.x * cb.x + ab.y * cb.y;
+  const magAB = Math.hypot(ab.x, ab.y);
+  const magCB = Math.hypot(cb.x, cb.y);
+
+  const cos = dot / (magAB * magCB);
+  const clamped = Math.max(-1, Math.min(1, cos));
+  return Math.acos(clamped) * (180 / Math.PI);
+}
+
+/* ==== LOOP PRINCIPAL ==== */
+async function detect() {
+  const poses = await detector.estimatePoses(video);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  if (poses.length > 0) {
+    const keypoints = poses[0].keypoints;
+
+    const hip   = getJoint("left_hip", keypoints);
+    const knee  = getJoint("left_knee", keypoints);
+    const ankle = getJoint("left_ankle", keypoints);
+
+    let skeletonMode = "warn"; // por defecto
+
+    if (hip && knee && ankle &&
+        hip.score > MIN_SCORE &&
+        knee.score > MIN_SCORE &&
+        ankle.score > MIN_SCORE) {
+
+      const kneeAngle = angle(hip, knee, ankle);
+      statAngle.textContent = kneeAngle.toFixed(0) + "°";
+
+      let feedbackText = "";
+      let tagMode = "warn";
+      let tagLabel = "";
+
+      if (sessionActive) {
+        if (goingDown && kneeAngle < currentRepMinAngle) {
+          currentRepMinAngle = kneeAngle;
+        }
+
+        if (kneeAngle < DOWN_THRESHOLD && !goingDown) {
+          goingDown = true;
+          currentRepMinAngle = kneeAngle;
+        }
+
+        if (kneeAngle > UP_THRESHOLD && goingDown) {
+          reps++;
+          statReps.textContent = reps.toString();
+          goingDown = false;
+
+          if (currentRepMinAngle < DANGER_THRESHOLD) {
+            tooDeep++;
+            statDeep.textContent = tooDeep.toString();
+            feedbackText = "⚠️ Sentadilla demasiado profunda. Reduce el rango.";
+            tagMode = "danger";
+            tagLabel = "Peligrosa";
+          } else if (currentRepMinAngle <= CORRECT_MAX) {
+            correctReps++;
+            statCorrect.textContent = correctReps.toString();
+            feedbackText = "✅ Muy bien, profundidad segura y efectiva.";
+            tagMode = "ok";
+            tagLabel = "Correcta";
+          } else {
+            tooShallow++;
+            statShallow.textContent = tooShallow.toString();
+            feedbackText = "⬇️ Baja un poco más para activar mejor el músculo.";
+            tagMode = "warn";
+            tagLabel = "Superficial";
+          }
+
+          currentRepMinAngle = 999;
+        } else {
+          if (kneeAngle < DANGER_THRESHOLD) {
+            feedbackText = "⚠️ ¡Demasiado profunda! Sube ligeramente.";
+            tagMode = "danger";
+            tagLabel = "Riesgo";
+          } else if (kneeAngle <= CORRECT_MAX && kneeAngle < DOWN_THRESHOLD) {
+            feedbackText = "✔ Profundidad adecuada. Mantén el control.";
+            tagMode = "ok";
+            tagLabel = "En rango";
+          } else if (kneeAngle > CORRECT_MAX && kneeAngle < UP_THRESHOLD) {
+            feedbackText = "⬇️ Aún algo superficial. Puedes bajar un poco más.";
+            tagMode = "warn";
+            tagLabel = "Mejorable";
+          } else if (kneeAngle >= UP_THRESHOLD) {
+            feedbackText = "Inicia la bajada cuando estés listo.";
+            tagMode = "warn";
+            tagLabel = "Arriba";
+          }
+        }
+      } else {
+        feedbackText = "Sesión en pausa. Presiona Start para comenzar a registrar.";
+        tagMode = "warn";
+        tagLabel = "Pausa";
+      }
+
+      // Actualizar UI
+      if (feedbackText) feedbackEl.textContent = feedbackText;
+      if (tagLabel && tagLabel.length > 0) {
+        tagEl.textContent = tagLabel;
+      }
+      tagEl.className = "feedback-tag " + tagMode;
+
+      skeletonMode = tagMode;
+
+    } else {
+      feedbackEl.textContent = "No se ve bien la pierna izquierda. Ajusta tu posición o distancia.";
+      tagEl.textContent = "Tracking";
+      tagEl.className = "feedback-tag warn";
+      skeletonMode = "warn";
+    }
+
+    // Dibujar esqueleto y puntos con color según modo
+    drawSkeleton(keypoints, skeletonMode);
+    drawKeypoints(keypoints, skeletonMode);
+  }
+
+  requestAnimationFrame(detect);
+}
+
+/* ==== DIBUJO ==== */
+function colorForMode(mode) {
+  if (mode === "ok") return "#22c55e";
+  if (mode === "danger") return "#f97373";
+  return "#f97316"; // warn / default
+}
+
+function skeletonColorForMode(mode) {
+  if (mode === "ok") return "rgba(34, 197, 94, 0.9)";
+  if (mode === "danger") return "rgba(248, 113, 113, 0.9)";
+  return "rgba(56, 189, 248, 0.9)";
+}
+
+function drawKeypoints(keypoints, mode = "warn") {
+  const color = colorForMode(mode);
+  keypoints.forEach(kp => {
+    if (kp.score >= MIN_SCORE) {
+      ctx.beginPath();
+      ctx.arc(kp.x, kp.y, 4, 0, 2 * Math.PI);
+      ctx.fillStyle = color;
+      ctx.fill();
+    }
+  });
+}
+
+function drawSkeleton(keypoints, mode = "warn") {
+  const edges = [
+    ["left_shoulder", "right_shoulder"],
+    ["left_shoulder", "left_elbow"],
+    ["left_elbow", "left_wrist"],
+    ["right_shoulder", "right_elbow"],
+    ["right_elbow", "right_wrist"],
+    ["left_shoulder", "left_hip"],
+    ["right_shoulder", "right_hip"],
+    ["left_hip", "right_hip"],
+    ["left_hip", "left_knee"],
+    ["left_knee", "left_ankle"],
+    ["right_hip", "right_knee"],
+    ["right_knee", "right_ankle"]
+  ];
+
+  const kpByName = {};
+  keypoints.forEach(kp => { kpByName[kp.name] = kp; });
+
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = skeletonColorForMode(mode);
+
+  edges.forEach(([a, b]) => {
+    const kp1 = kpByName[a];
+    const kp2 = kpByName[b];
+
+    if (kp1 && kp2 && kp1.score >= MIN_SCORE && kp2.score >= MIN_SCORE) {
+      ctx.beginPath();
+      ctx.moveTo(kp1.x, kp1.y);
+      ctx.lineTo(kp2.x, kp2.y);
+      ctx.stroke();
+    }
+  });
+}
+
+/* ==== START ==== */
+init();
+</script>
+</body>
+</html>
